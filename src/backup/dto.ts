@@ -1,4 +1,5 @@
-import { IsNumber, IsString, IsNotEmpty, IsOptional, IsEmail, IsBoolean } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsNumber, IsString, IsNotEmpty, IsOptional, IsEmail, IsBoolean, Matches, IsDefined, IsObject, ValidateNested } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class DatabaseConfigDto {
@@ -70,5 +71,19 @@ export class BackupRequestDto {
 
   @ApiProperty({ type: DatabaseConfigDto, description: 'Configurações do banco de dados' })
   @IsNotEmpty()
+  dbConfig: DatabaseConfigDto;
+}
+
+export class LaboratorioBackupDto {
+  @ApiProperty({ example: '21', description: 'ID da clínica matriz. Todas as unidades vinculadas são incluídas.' })
+  @IsString()
+  @Matches(/^[1-9][0-9]{0,18}$/)
+  matrizId: string;
+
+  @ApiProperty({ type: DatabaseConfigDto })
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => DatabaseConfigDto)
   dbConfig: DatabaseConfigDto;
 }

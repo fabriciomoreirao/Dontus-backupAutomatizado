@@ -1,3 +1,5 @@
+import { LaboratorioBackupController } from './laboratorio-backup.controller';
+import { LaboratorioBackupService } from './laboratorio-backup.service';
 import { Module } from '@nestjs/common';
 import { BackupController } from './backup.controller';
 import { BackupService } from './backup.service';
@@ -8,8 +10,8 @@ import { EmailService } from '../infra/email/email.service';
 
 @Module({
   imports: [DatabaseInfraModule, S3Module],
-  controllers: [BackupController],
-  providers: [BackupService, BackupRepository, EmailService],
+  controllers: [BackupController, LaboratorioBackupController],
+  providers: [LaboratorioBackupService, BackupService, BackupRepository, EmailService],
   exports: [BackupService],
 })
 export class BackupModule {}
