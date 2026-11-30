@@ -13,7 +13,7 @@ export class LaboratorioBackupController {
 
   @Post('laboratorio')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Enviar por e-mail a planilha Excel de laboratório da clínica com os IDs originais' })
+  @ApiOperation({ summary: 'Enviar por e-mail a planilha Excel de laboratório da clínica' })
   @ApiAcceptedResponse({ description: 'Solicitação recebida para processamento e entrega por e-mail.' })
   exportar(@Body() dto: BackupRequestDto) {
     return this.backup.iniciar(dto);
