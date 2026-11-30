@@ -1,15 +1,15 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConnectionPool, BigInt as SqlBigInt } from 'mssql';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
-import { createGzip } from 'node:zlib';
+import { finished } from 'node:stream/promises';
+import * as ExcelJS from 'exceljs';
 import { mkdtemp, rm, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { EmailService } from '../infra/email/email.service';
 import { S3Service } from '../infra/s3/s3.service';
-import { DatabaseConfigDto, LaboratorioBackupDto } from './dto';
+import { DatabaseConfigDto, BackupRequestDto } from './dto';
 import { laboratoryExportSql } from './laboratorio.sql';
 
 @Injectable()
@@ -18,8 +18,8 @@ export class LaboratorioBackupService {
 
   constructor(private readonly s3: S3Service, private readonly emailService: EmailService) {}
 
-  iniciar(dto: LaboratorioBackupDto) {
-    if (BigInt(dto.matrizId) > 9223372036854775807n) throw new BadRequestException('ID de matriz fora do intervalo.');
+  iniciar(dto: BackupRequestDto) {
+    if (!Number.isSafeInteger(dto.clinicaId) || dto.clinicaId <= 0) throw new BadRequestException('Informe o ID da clínica.');
     const [bucket, ...pastas] = dto.bucketName.split('/');
     if (!bucket.trim()) throw new BadRequestException('Informe o bucket do backup.');
     const prefixo = dto.s3Prefix || pastas.join('/');
@@ -35,23 +35,22 @@ export class LaboratorioBackupService {
     return { success: true, protocolo, email: dto.email, message: 'Backup de laboratório iniciado. A entrega será feita por e-mail.' };
   }
 
-  private async entregar(dto: LaboratorioBackupDto, bucket: string, prefixo: string, protocolo: string) {
+  private async entregar(dto: BackupRequestDto, bucket: string, prefixo: string, protocolo: string) {
     const diretorio = await mkdtemp(join(tmpdir(), 'dontus-laboratorio-'));
-    const nome = `laboratorio-${dto.matrizId}.json.gz`;
+    const nome = `laboratorio-${dto.clinicaId}.xlsx`;
     const arquivo = join(diretorio, nome);
     try {
-      await this.gerar(dto.matrizId, dto.dbConfig, arquivo);
+      await this.gerar(dto.clinicaId, dto.dbConfig, arquivo);
       const chave = [prefixo, 'backup-temp', dto.dbConfig.database, protocolo, nome].filter(Boolean).join('/');
       const stream = createReadStream(arquivo);
       try {
-        await this.s3.uploadObjectStream(bucket, chave, stream, 'application/gzip');
+        await this.s3.uploadObjectStream(bucket, chave, stream, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       } finally {
         stream.destroy();
       }
       const url = await this.s3.getPresignedUrl(bucket, chave, 604800);
       const anexo = (await stat(arquivo)).size <= 5 * 1024 * 1024 ? { filename: nome, path: arquivo } : undefined;
-      const escopo = dto.matrizId === '0' ? 'todas as clínicas do banco' : `as unidades da matriz ${dto.matrizId}`;
-      const mensagem = `<p>O backup de laboratório de ${escopo} está pronto.</p><p>${anexo ? 'O arquivo segue em anexo. ' : ''}<a href="${url.replace(/&/g, '&amp;')}">Baixar o backup de laboratório</a> (link válido por até 7 dias).</p><p>Descompacte o arquivo para importar o JSON. Cada tabela conserva os IDs originais e os campos que ligam seus registros.</p><p>Protocolo: ${protocolo}</p>`;
+      const mensagem = `<p>O backup de laboratório da clínica ${dto.clinicaId} está pronto.</p><p>${anexo ? 'O arquivo segue em anexo. ' : ''}<a href="${url.replace(/&/g, '&amp;')}">Baixar o backup de laboratório</a> (link válido por até 7 dias).</p><p>A planilha Excel contém uma aba por tabela. Cada tabela conserva os IDs originais e os campos que ligam seus registros.</p><p>Protocolo: ${protocolo}</p>`;
       await this.emailService.sendEmail(dto.email, 'Backup de laboratório Dontus', mensagem, anexo);
     } finally {
       await rm(arquivo, { force: true });
@@ -59,7 +58,7 @@ export class LaboratorioBackupService {
     }
   }
 
-  private async gerar(matrizId: string, config: DatabaseConfigDto, arquivo: string): Promise<void> {
+  private async gerar(clinicaId: number, config: DatabaseConfigDto, arquivo: string): Promise<void> {
 
     const pool = new ConnectionPool({
       ...config,
@@ -71,14 +70,14 @@ export class LaboratorioBackupService {
     });
     try {
       await pool.connect();
-      const request = pool.request().input('matriz', SqlBigInt, matrizId);
+      const request = pool.request().input('clinica', SqlBigInt, clinicaId);
       const rows = request.toReadableStream();
       const query = request.query(laboratoryExportSql);
       try {
-        await Promise.all([query, pipeline(this.json(rows, matrizId), createGzip(), createWriteStream(arquivo, { flags: 'wx', mode: 0o600 }))]);
+        await Promise.all([query, this.escreverPlanilha(rows, arquivo)]);
       } catch (error) {
         request.cancel();
-        if (error.number === 50001) throw new NotFoundException('Matriz inexistente.');
+        if (error.number === 50001) throw new NotFoundException('Clínica inexistente.');
         throw error;
       }
     } finally {
@@ -86,20 +85,52 @@ export class LaboratorioBackupService {
     }
   }
 
-  private async *json(rows: AsyncIterable<{ tabela?: string; registro?: string }>, matrizId: string) {
-    yield `{"versao":1,"matrizId":${JSON.stringify(matrizId)},"tabelas":{`;
-    let tabelaAberta = false;
-    let primeiraLinha = true;
-    for await (const row of rows) {
-      if (row.tabela !== undefined) {
-        yield (tabelaAberta ? '],' : '') + JSON.stringify(row.tabela) + ':[';
-        tabelaAberta = true;
-        primeiraLinha = true;
-      } else if (row.registro !== undefined) {
-        yield (primeiraLinha ? '' : ',') + row.registro;
-        primeiraLinha = false;
-      }
+  private async escreverPlanilha(rows: AsyncIterable<Record<string, any>>, arquivo: string) {
+    const stream = createWriteStream(arquivo, { flags: 'wx', mode: 0o600 });
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
+    let sheet: ExcelJS.Worksheet | undefined;
+    let columns: string[] = [];
+    let table = '';
+    let part = 0;
+    let count = 0;
+
+    function abrirAba() {
+      sheet?.commit();
+      part++;
+      const suffix = part === 1 ? '' : '_' + part;
+      const aba = workbook.addWorksheet(table.slice(0, 31 - suffix.length) + suffix, { views: [{ state: 'frozen', ySplit: 1 }] });
+      aba.columns = columns.map(key => ({ key, width: Math.max(16, key.length + 2) }));
+      const header = aba.addRow(columns);
+      header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4472C4' } };
+      header.commit();
+      aba.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
+      count = 1;
+      return aba;
     }
-    yield (tabelaAberta ? ']' : '') + '}}';
+
+    const escrever = async () => {
+      for await (const row of rows) {
+        if (row.tabela !== undefined) {
+          table = row.tabela;
+          columns = row.colunas.split(' ');
+          part = 0;
+          sheet = abrirAba();
+          continue;
+        }
+        if (!sheet) throw new Error('Registro sem tabela no backup de laboratório.');
+        if (count === 1048576) sheet = abrirAba();
+        sheet.addRow(columns.map(key => row[key])).commit();
+        count++;
+      }
+      sheet?.commit();
+      await workbook.commit();
+    };
+
+    try {
+      await Promise.all([finished(stream), escrever()]);
+    } finally {
+      stream.destroy();
+    }
   }
 }

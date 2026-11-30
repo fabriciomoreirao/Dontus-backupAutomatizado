@@ -1,6 +1,5 @@
-import { Type } from 'class-transformer';
-import { IsNumber, IsString, IsNotEmpty, IsOptional, IsEmail, IsBoolean, Matches, IsDefined, IsObject, ValidateNested } from 'class-validator';
-import { ApiProperty, PickType } from '@nestjs/swagger';
+import { IsNumber, IsString, IsNotEmpty, IsOptional, IsEmail, IsBoolean } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
 export class DatabaseConfigDto {
   @ApiProperty({ example: '172.21.32.127', description: 'Servidor SQL Server' })
@@ -71,19 +70,5 @@ export class BackupRequestDto {
 
   @ApiProperty({ type: DatabaseConfigDto, description: 'Configurações do banco de dados' })
   @IsNotEmpty()
-  dbConfig: DatabaseConfigDto;
-}
-
-export class LaboratorioBackupDto extends PickType(BackupRequestDto, ['email', 'bucketName', 's3Prefix'] as const) {
-  @ApiProperty({ example: '21', description: 'Informe 0 para todas as clínicas do banco do cliente ou o ID da matriz para suas unidades.' })
-  @IsString()
-  @Matches(/^(0|[1-9][0-9]{0,18})$/)
-  matrizId: string;
-
-  @ApiProperty({ type: DatabaseConfigDto })
-  @IsDefined()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => DatabaseConfigDto)
   dbConfig: DatabaseConfigDto;
 }
