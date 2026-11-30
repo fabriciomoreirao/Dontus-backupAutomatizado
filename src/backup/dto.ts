@@ -75,9 +75,9 @@ export class BackupRequestDto {
 }
 
 export class LaboratorioBackupDto {
-  @ApiProperty({ example: '21', description: 'ID da clínica matriz. Todas as unidades vinculadas são incluídas.' })
+  @ApiProperty({ example: '21', description: 'Informe 0 para todas as clínicas do banco do cliente ou o ID da matriz para suas unidades.' })
   @IsString()
-  @Matches(/^[1-9][0-9]{0,18}$/)
+  @Matches(/^(0|[1-9][0-9]{0,18})$/)
   matrizId: string;
 
   @ApiProperty({ type: DatabaseConfigDto })

@@ -18,7 +18,7 @@ export class LaboratorioBackupController {
   constructor(private readonly backup: LaboratorioBackupService) {}
 
   @Post('laboratorio')
-  @ApiOperation({ summary: 'Baixar o laboratório de todas as unidades da matriz, com os IDs originais' })
+  @ApiOperation({ summary: 'Baixar o laboratório por matriz ou de todas as clínicas do banco com matrizId igual a 0' })
   @ApiProduces('application/gzip')
   async exportar(@Body() dto: LaboratorioBackupDto, @Res() response: Response) {
     const diretorio = await mkdtemp(join(tmpdir(), 'dontus-laboratorio-'));
