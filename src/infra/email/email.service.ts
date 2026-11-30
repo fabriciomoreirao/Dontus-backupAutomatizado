@@ -35,7 +35,7 @@ export class EmailService {
    * @param subject Assunto do email
    * @param body Corpo do email (HTML)
    */
-  async sendEmail(to: string, subject: string, body: string): Promise<void> {
+  async sendEmail(to: string, subject: string, body: string, anexo?: { filename: string; path: string }): Promise<void> {
     try {
       this.logger.log(`📧 Enviando email para: ${to}`);
 
@@ -44,6 +44,7 @@ export class EmailService {
         to,
         subject,
         html: body,
+        attachments: anexo ? [anexo] : undefined,
       });
 
       this.logger.log(`✅ Email enviado com sucesso para: ${to}`);

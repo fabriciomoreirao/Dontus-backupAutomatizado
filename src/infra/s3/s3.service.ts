@@ -10,7 +10,7 @@ import { CustomException } from 'src/common/exceptions/custom.exception';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { Upload } from '@aws-sdk/lib-storage';
-import { PassThrough } from 'stream';
+
 
 /**
  * Service responsável por todas as operações com AWS S3
@@ -163,7 +163,7 @@ export class S3Service {
   async uploadObjectStream(
     bucket: string,
     key: string,
-    stream: PassThrough,
+    stream: Readable,
     contentType: string,
   ): Promise<void> {
     try {
