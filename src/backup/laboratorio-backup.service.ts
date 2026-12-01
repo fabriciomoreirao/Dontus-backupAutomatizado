@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { EmailService } from '../infra/email/email.service';
 import { S3Service } from '../infra/s3/s3.service';
-import { DatabaseConfigDto, BackupRequestDto } from './dto';
+import { DatabaseConfigDto, BackupRequestDto, LaboratorioLoteRequestDto } from './dto';
 import { laboratoryExportSql } from './laboratorio.sql';
 
 @Injectable()
@@ -36,16 +36,75 @@ export class LaboratorioBackupService {
     return { success: true, protocolo, email: dto.email, message: 'Backup de laboratório iniciado. A entrega será feita por e-mail.' };
   }
 
+  iniciarLote(dto: LaboratorioLoteRequestDto) {
+    const protocolo = randomUUID();
+    const total = dto.clinicas.length;
+    this.logger.log(`🔄 Iniciando lote de laboratório com ${total} clínicas (protocolo ${protocolo})...`);
+    void this.entregarLote(dto, protocolo).catch(error => {
+      this.logger.error(`❌ Erro no lote de laboratório ${protocolo}: ${error.message}`);
+    });
+    return { success: true, protocolo, email: dto.email, total, message: 'Lote iniciado. Um único e-mail será enviado ao final.' };
+  }
+
+  // Uma clínica por vez, para não sobrecarregar o servidor; a falha de uma não interrompe as demais.
+  private async entregarLote(dto: LaboratorioLoteRequestDto, protocolo: string) {
+    const [bucket, ...pastas] = dto.bucketName.split('/');
+    const itens: { codigo: number; nome: string; clinicaId: number; url?: string; erro?: string }[] = [];
+
+    for (const [indice, { codigo, nome, clinicaId = 1 }] of dto.clinicas.entries()) {
+      const base = `s${codigo}`;
+      const identificacao = nome.trim();
+      const slug = identificacao.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+      this.logger.log(`➡️ ${indice + 1}/${dto.clinicas.length}: ${codigo} ${identificacao}`);
+      try {
+        const url = await this.comPlanilha(
+          clinicaId,
+          { server: dto.server, database: base, user: base, password: base },
+          bucket,
+          [...pastas, base].join('/'),
+          protocolo,
+          `laboratorio-${codigo}-${slug}.xlsx`,
+          async link => link,
+        );
+        itens.push({ codigo, nome: identificacao, clinicaId, url });
+      } catch (error) {
+        this.logger.error(`❌ Erro no laboratório ${codigo} ${identificacao}: ${error.message}`);
+        itens.push({ codigo, nome: identificacao, clinicaId, erro: error.message });
+      }
+    }
+
+    await this.emailService.sendLaboratorioLoteEmail(dto.email, protocolo, itens);
+    this.logger.log(`✅ Lote de laboratório finalizado e e-mail enviado (protocolo ${protocolo})`);
+  }
+
   private async entregar(dto: BackupRequestDto, bucket: string, prefixo: string, protocolo: string) {
-    const diretorio = await mkdtemp(join(tmpdir(), 'dontus-laboratorio-'));
     const nome = `laboratorio-${dto.clinicaId}.xlsx`;
+    await this.comPlanilha(dto.clinicaId, dto.dbConfig, bucket, prefixo, protocolo, nome, async (url, arquivo) => {
+      const anexo = (await stat(arquivo)).size <= 5 * 1024 * 1024 ? { filename: nome, path: arquivo } : undefined;
+      this.logger.log(`📧 Enviando e-mail ${anexo ? 'com o arquivo em anexo' : 'somente com o link'}...`);
+      await this.emailService.sendBackupEmail(dto.email, dto.clinicaId, url.replace(/&/g, '&amp;'), dto.dbConfig.database, undefined, { protocolo, anexo });
+      this.logger.log(`✅ Backup de laboratório finalizado e e-mail enviado (protocolo ${protocolo})`);
+    });
+  }
+
+  /** Gera a planilha, envia ao S3 e entrega o link; o arquivo temporário é apagado ao final. */
+  private async comPlanilha<T>(
+    clinicaId: number,
+    dbConfig: DatabaseConfigDto,
+    bucket: string,
+    prefixo: string,
+    protocolo: string,
+    nome: string,
+    usar: (url: string, arquivo: string) => Promise<T>,
+  ): Promise<T> {
+    const diretorio = await mkdtemp(join(tmpdir(), 'dontus-laboratorio-'));
     const arquivo = join(diretorio, nome);
     try {
       this.logger.log('📝 Gerando Excel de laboratório (STREAMING)...');
-      await this.gerar(dto.clinicaId, dto.dbConfig, arquivo);
+      await this.gerar(clinicaId, dbConfig, arquivo);
       this.logger.log('✅ Excel finalizado com sucesso');
       this.logger.log('☁️ Preparando upload para S3 (STREAM)...');
-      const chave = [prefixo, 'backup-temp', dto.dbConfig.database, protocolo, nome].filter(Boolean).join('/');
+      const chave = [prefixo, 'backup-temp', dbConfig.database, protocolo, nome].filter(Boolean).join('/');
       this.logger.log(`📁 Arquivo no S3: ${bucket}/${chave}`);
       this.logger.log('📤 Enviando Excel via stream...');
       const stream = createReadStream(arquivo);
@@ -56,11 +115,7 @@ export class LaboratorioBackupService {
       }
       this.logger.log('✅ Excel enviado com sucesso');
       const url = await this.s3.getPresignedUrl(bucket, chave, 604800);
-      const anexo = (await stat(arquivo)).size <= 5 * 1024 * 1024 ? { filename: nome, path: arquivo } : undefined;
-      const mensagem = `<p>O backup de laboratório da clínica ${dto.clinicaId} está pronto.</p><p>${anexo ? 'O arquivo segue em anexo. ' : ''}<a href="${url.replace(/&/g, '&amp;')}">Baixar o backup de laboratório</a> (link válido por até 7 dias).</p><p>A planilha Excel contém abas com o detalhe, o histórico, os resumos e os cadastros do laboratório.</p><p>Protocolo: ${protocolo}</p>`;
-      this.logger.log(`📧 Enviando e-mail ${anexo ? 'com o arquivo em anexo' : 'somente com o link'}...`);
-      await this.emailService.sendEmail(dto.email, 'Backup de laboratório Dontus', mensagem, anexo);
-      this.logger.log(`✅ Backup de laboratório finalizado e e-mail enviado (protocolo ${protocolo})`);
+      return await usar(url, arquivo);
     } finally {
       await rm(arquivo, { force: true });
       await rmdir(diretorio);

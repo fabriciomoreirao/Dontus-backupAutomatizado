@@ -1,7 +1,7 @@
 import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { ApiAcceptedResponse, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '../common/guards/auth.guard';
-import { BackupRequestDto } from './dto';
+import { BackupRequestDto, LaboratorioLoteRequestDto } from './dto';
 import { LaboratorioBackupService } from './laboratorio-backup.service';
 
 @ApiSecurity('s3-api-key')
@@ -17,5 +17,13 @@ export class LaboratorioBackupController {
   @ApiAcceptedResponse({ description: 'Solicitação recebida para processamento e entrega por e-mail.' })
   exportar(@Body() dto: BackupRequestDto) {
     return this.backup.iniciar(dto);
+  }
+
+  @Post('laboratorio/lote')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Gerar o laboratório de várias clínicas e enviar um único e-mail com os links' })
+  @ApiAcceptedResponse({ description: 'Lote recebido para processamento.' })
+  exportarLote(@Body() dto: LaboratorioLoteRequestDto) {
+    return this.backup.iniciarLote(dto);
   }
 }
