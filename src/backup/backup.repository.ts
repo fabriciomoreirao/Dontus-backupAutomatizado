@@ -166,6 +166,136 @@ export class BackupRepository {
     );
   }
 
+  async backupFichasHof(
+    clinicaId: number,
+    dbConfig: DatabaseConfig,
+  ): Promise<interfaces.FichaHof[]> {
+    const query = `
+      SELECT
+        P.NOME AS PACIENTE,
+        P.NUMEROFICHA,
+        F.DESCRICAO AS FICHA_HOF,
+        FUNCIONARIOS.NOME AS PROFISSIONAL,
+        CASE F.ID_STATUS WHEN 1 THEN 'Em andamento' WHEN 2 THEN 'Finalizado' END AS STATUS,
+        F.DATA_INICIO,
+        F.DATA_FINALIZACAO,
+        F.CUIDADOS_POS_APLICACAO,
+        PA.OBSERVACAO AS OBSERVACAO_PLANO
+      FROM FICHA_ESPECIALIDADES F
+      JOIN PACIENTES P ON F.ID_PACIENTE = P.ID
+      LEFT JOIN FUNCIONARIOS ON F.ID_PROFISSIONAL = FUNCIONARIOS.ID
+      LEFT JOIN PLANO_APLICACAO PA ON PA.ID_FICHA_ESPECIALIDADES = F.ID
+      WHERE P.ID_CLINICA = ${clinicaId}
+        AND ISNULL(F.ID_TIPO_FICHA, 1) = 1
+      ORDER BY P.NOME, F.DATA_INICIO
+    `;
+
+    return await this.databaseService.executeQueryWithConfig<interfaces.FichaHof>(dbConfig, query);
+  }
+
+  async backupAplicacoesHof(
+    clinicaId: number,
+    dbConfig: DatabaseConfig,
+  ): Promise<interfaces.AplicacaoHof[]> {
+    const query = `
+      SELECT
+        P.NOME AS PACIENTE,
+        P.NUMEROFICHA,
+        F.DESCRICAO AS FICHA_HOF,
+        I.DATA_APLICACAO,
+        CASE I.TIPO_APLICACAO
+          WHEN 1 THEN N'Toxina Botulínica'
+          WHEN 2 THEN N'Ácido Hialurônico'
+          WHEN 3 THEN 'Bioestimuladores'
+          WHEN 4 THEN 'Fios de PDO'
+        END AS TIPO_APLICACAO,
+        PRODUTOS.DESCRICAO AS PRODUTO,
+        I.QTD_VOLUME,
+        I.REGIAO_TRATADA,
+        I.VALOR_PLANO AS VALOR,
+        I.VALOR_TOTAL_PLANO AS VALOR_TOTAL,
+        I.OBSERVACAO
+      FROM PLANO_APLICACAO_ITENS I
+      JOIN PLANO_APLICACAO PA ON I.ID_PLANO_APLICACAO = PA.ID
+      JOIN FICHA_ESPECIALIDADES F ON PA.ID_FICHA_ESPECIALIDADES = F.ID
+      JOIN PACIENTES P ON F.ID_PACIENTE = P.ID
+      LEFT JOIN PRODUTOS ON I.ID_PRODUTO = PRODUTOS.ID
+      WHERE P.ID_CLINICA = ${clinicaId}
+        AND ISNULL(F.ID_TIPO_FICHA, 1) = 1
+      ORDER BY P.NOME, I.DATA_APLICACAO
+    `;
+
+    return await this.databaseService.executeQueryWithConfig<interfaces.AplicacaoHof>(
+      dbConfig,
+      query,
+    );
+  }
+
+  // Mesma regra de saldo negativo do sistema (tabela PACIENTE_INADIMPLENTE)
+  async backupSaldosNegativos(
+    clinicaId: number,
+    dbConfig: DatabaseConfig,
+  ): Promise<interfaces.SaldoNegativo[]> {
+    const query = `
+      SELECT
+        P.NOME AS PACIENTE,
+        P.NUMEROFICHA,
+        P.CPF,
+        P.CEL,
+        P.TEL1,
+        P.DATA_ULT_ATENDIMENTO,
+        ROUND(I.VALOR_ATENDIDO, 2) AS VALOR_UTILIZADO,
+        ROUND(ISNULL(I.VALOR_RECEBIDO, 0) - ISNULL(I.VALOR_ESTORNO, 0), 2) AS VALOR_PAGO,
+        ROUND(I.SALDO, 2) AS SALDO,
+        ROUND(I.SALDO_TOTAL, 2) AS SALDO_COM_PARCELAS_FUTURAS
+      FROM PACIENTE_INADIMPLENTE I
+      JOIN PACIENTES P ON I.ID_PACIENTE = P.ID
+      WHERE P.ID_CLINICA = ${clinicaId}
+        AND ROUND(I.SALDO, 2) < 0
+      ORDER BY P.NOME, P.ID
+    `;
+
+    return await this.databaseService.executeQueryWithConfig<interfaces.SaldoNegativo>(
+      dbConfig,
+      query,
+    );
+  }
+
+  // Parcelas de pacientes sem baixa. Cartão de crédito fica de fora, como na cobrança do sistema
+  async backupContasReceberEmAberto(
+    clinicaId: number,
+    dbConfig: DatabaseConfig,
+  ): Promise<interfaces.ContaReceberEmAberto[]> {
+    const query = `
+      SELECT
+        P.NOME AS PACIENTE,
+        P.NUMEROFICHA,
+        P.CPF,
+        P.CEL,
+        P.TEL1,
+        F.DESCRICAO AS FORMAPAGAMENTO,
+        L.PARCELA,
+        L.VALOR,
+        L.DATA AS DATA_VENCIMENTO,
+        CASE WHEN L.DATA < CAST(GETDATE() AS DATE) THEN 'Vencida' ELSE 'A vencer' END AS SITUACAO
+      FROM CONTAS_RECEBER_LANCAMENTOS_FUTUROS L
+      JOIN CONTAS_RECEBER_PACIENTE CRP ON L.ID_CONTAS_RECEBER_PACIENTE = CRP.ID
+      JOIN CONTAS_RECEBER CR ON CRP.ID_CONTAS_RECEBER = CR.ID
+      JOIN PACIENTES P ON CR.ID_PACIENTE = P.ID
+      JOIN FORMASPAGAMENTO F ON CRP.ID_FORMA_PAGAMENTO = F.ID
+      WHERE P.ID_CLINICA = ${clinicaId}
+        AND L.BAIXA = 0
+        AND ISNULL(L.CANCELADO, 0) = 0
+        AND ISNULL(F.ID_TIPO, 0) <> 3
+      ORDER BY P.NOME, P.ID, L.DATA
+    `;
+
+    return await this.databaseService.executeQueryWithConfig<interfaces.ContaReceberEmAberto>(
+      dbConfig,
+      query,
+    );
+  }
+
   async backupAgendamentos(
     clinicaId: number,
     dbConfig: DatabaseConfig,

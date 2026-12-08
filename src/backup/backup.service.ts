@@ -156,6 +156,10 @@ export class BackupService {
         { name: 'Retornos', method: 'backupRetornos' },
         { name: 'Contas Pagas', method: 'backupContasPagas' },
         { name: 'Contas a Pagar', method: 'backupContasAPagar' },
+        { name: 'HOF Fichas', method: 'backupFichasHof' },
+        { name: 'HOF Aplicações', method: 'backupAplicacoesHof' },
+        { name: 'Saldos Negativos', method: 'backupSaldosNegativos' },
+        { name: 'Contas a Receber em Aberto', method: 'backupContasReceberEmAberto' },
       ];
 
       (async () => {

@@ -41,6 +41,58 @@ export interface ImagemPaciente {
   FOTO: string;
 }
 
+export interface FichaHof {
+  PACIENTE: string;
+  NUMEROFICHA: string;
+  FICHA_HOF: string;
+  PROFISSIONAL: string;
+  STATUS: string;
+  DATA_INICIO: Date;
+  DATA_FINALIZACAO: Date;
+  CUIDADOS_POS_APLICACAO: string;
+  OBSERVACAO_PLANO: string;
+}
+
+export interface AplicacaoHof {
+  PACIENTE: string;
+  NUMEROFICHA: string;
+  FICHA_HOF: string;
+  DATA_APLICACAO: Date;
+  TIPO_APLICACAO: string;
+  PRODUTO: string;
+  QTD_VOLUME: number;
+  REGIAO_TRATADA: string;
+  VALOR: number;
+  VALOR_TOTAL: number;
+  OBSERVACAO: string;
+}
+
+export interface SaldoNegativo {
+  PACIENTE: string;
+  NUMEROFICHA: string;
+  CPF: string;
+  CEL: string;
+  TEL1: string;
+  DATA_ULT_ATENDIMENTO: Date;
+  VALOR_UTILIZADO: number;
+  VALOR_PAGO: number;
+  SALDO: number;
+  SALDO_COM_PARCELAS_FUTURAS: number;
+}
+
+export interface ContaReceberEmAberto {
+  PACIENTE: string;
+  NUMEROFICHA: string;
+  CPF: string;
+  CEL: string;
+  TEL1: string;
+  FORMAPAGAMENTO: string;
+  PARCELA: number;
+  VALOR: number;
+  DATA_VENCIMENTO: Date;
+  SITUACAO: string;
+}
+
 export interface Agendamento {
   PACIENTES: string;
   PROFISSIONAL: string;
